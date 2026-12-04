@@ -1,12 +1,9 @@
 {
-  "name": "discord-rpc-client",
-  "version": "1.0.0",
-  "description": "Per-user Discord Rich Presence client — reads your card from the panel, writes it to your own desktop.",
+  "name": "discord-rpc-engine",
+  "version": "2.0.0",
+  "description": "Per-user Discord Rich Presence engine — panel + token vault + gateway presence push, no local client.",
   "type": "commonjs",
   "main": "index.js",
-  "bin": {
-    "discord-rpc-client": "client.js"
-  },
   "scripts": {
     "start": "node index.js"
   },
@@ -14,6 +11,6 @@
     "discord.js": "^14.16.3",
     "dotenv": "^16.4.5",
     "express": "^4.21.2",
-    "discord-rpc": "^4.0.1"
+    "ws": "^8.18.0"
   }
 }

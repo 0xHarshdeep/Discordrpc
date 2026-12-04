@@ -2,6 +2,7 @@
 'use strict';
 const express = require('express');
 const store = require('./store');
+const presence = require('./presence');
 const r = express.Router();
 
 async function auth(req, res, next) {
@@ -20,15 +21,25 @@ r.get('/', auth, async (req, res) =>
 );
 
 r.put('/', auth, async (req, res) => {
-  const { title, description, state, photo, buttons, type } = req.body ?? {};
+  const { title, state, description, photo, buttons, type, party, status, startedAt } =
+    req.body ?? {};
   const card = await store.put(req.userId, {
     title,
-    description,
     state,
+    description,
     photo,
     buttons,
     type,
+    party,
+    status,
+    startedAt,
   });
+  // push the new card into this user's own gateway session (no-op if unlinked)
+  try {
+    presence.update(req.userId, card);
+  } catch (e) {
+    console.warn('[api] presence push failed:', e.message);
+  }
   res.json(card);
 });
 

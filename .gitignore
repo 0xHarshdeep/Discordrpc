@@ -2,6 +2,8 @@ node_modules/
 .env
 cards.json
 keys.json
+tokens.json
+package-lock.json
 
 server.log
 *.log

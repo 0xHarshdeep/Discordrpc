@@ -18,6 +18,8 @@ const {
 } = require('discord.js');
 const store = require('./store');
 const api = require('./api');
+const vault = require('./vault');
+const presence = require('./presence');
 const { paint, FIELD_LABELS } = require('./panel');
 const { PRESETS, presetByIndex } = require('./presets');
 
@@ -62,10 +64,24 @@ client.once('clientReady', async () => {
     body: [rpcCmd.toJSON(), presetCmd.toJSON()],
   });
   console.log('[rpc] slash commands registered');
+
+  // reattach presence for everyone who was linked before this restart
+  try {
+    const users = await store.listUsers();
+    let n = 0;
+    for (const userId of users) {
+      if (!vault.has(userId)) continue;
+      const card = (await store.get(userId)) ?? {};
+      if (presence.startFromVault(userId, card)) n += 1;
+    }
+    console.log(`[presence] reattached ${n} linked account(s)`);
+  } catch (e) {
+    console.warn('[presence] reattach failed:', e.message);
+  }
 });
 
 client.on('interactionCreate', async (i) => {
-  const who = { name: i.user.username, avatar: i.user.displayAvatarURL() };
+  const who = { id: i.user.id, name: i.user.username, avatar: i.user.displayAvatarURL() };
 
   // ---- /rpc -> ephemeral panel, renders ONLY this user's card ----
   if (i.isChatInputCommand() && i.commandName === 'rpc') {
@@ -79,6 +95,7 @@ client.on('interactionCreate', async (i) => {
     const preset = PRESETS[game];
     if (!preset) return i.reply({ flags: MessageFlags.Ephemeral, content: 'Unknown preset.' });
     await store.put(i.user.id, { ...preset });
+    presence.update(i.user.id, preset); // push to their gateway session if linked
     return i.reply({
       flags: MessageFlags.Ephemeral,
       content: `🎮 Loaded **${game}** onto your RPC. Open \`/rpc\` to tweak it.`,
@@ -97,6 +114,7 @@ client.on('interactionCreate', async (i) => {
     const hit = presetByIndex(String(i.values[0]).replace('preset:', ''));
     if (!hit) return i.reply({ flags: MessageFlags.Ephemeral, content: 'Unknown preset.' });
     await store.put(i.user.id, { ...hit.card });
+    presence.update(i.user.id, hit.card);
     return i.update(paint(hit.card, who));
   }
 
@@ -104,21 +122,43 @@ client.on('interactionCreate', async (i) => {
   if (i.isButton()) {
     const field = i.customId.split(':')[1];
 
-    // mint / show this user's OWN key
+    // Link / Re-Link account -> modal that collects the user token
     if (field === 'key') {
-      const key = await store.mint(i.user.id);
-      return i.reply({
-        flags: MessageFlags.Ephemeral,
-        content:
-          "Your private key — put it in your local client's `--key`:\n" +
-          `\`\`\`${key}\`\`\`\nOnly ever touches YOUR card.`,
-      });
+      const linked = vault.has(i.user.id);
+      const modal = new ModalBuilder()
+        .setCustomId('rpclink')
+        .setTitle(linked ? 'Re-Link Discord Account' : 'Link Discord Account');
+      const input = new TextInputBuilder()
+        .setCustomId('token')
+        .setLabel('Your Discord USER token (not bot token)')
+        .setStyle(TextInputStyle.Paragraph)
+        .setRequired(true)
+        .setMaxLength(200);
+      modal.addComponents(new ActionRowBuilder().addComponents(input));
+      return i.showModal(modal);
     }
 
-    // stop RPC (clear own card)
+    // unlink -> wipe token + stop that user's socket
+    if (field === 'unlink') {
+      vault.remove(i.user.id);
+      presence.stop(i.user.id);
+      return i.reply({ flags: MessageFlags.Ephemeral, content: '🚪 Account unlinked. Token deleted.' });
+    }
+
+    // start / stop the presence socket for this user only
+    if (field === 'start') {
+      const token = vault.get(i.user.id);
+      if (!token)
+        return i.reply({ flags: MessageFlags.Ephemeral, content: 'No account linked. Hit **Link Account** first.' });
+      const card = (await store.get(i.user.id)) ?? {};
+      presence.start(i.user.id, token, card);
+      return i.update(paint(card, who));
+    }
+
     if (field === 'stop') {
-      await store.put(i.user.id, {});
-      return i.update(paint({}, who));
+      const card = (await store.get(i.user.id)) ?? {};
+      presence.stop(i.user.id);
+      return i.update(paint(card, who));
     }
 
     // sync / reload -> re-render current state
@@ -127,19 +167,18 @@ client.on('interactionCreate', async (i) => {
       return i.update(paint(card, who));
     }
 
-    // timer -> open a modal to set elapsed start offset
-    if (field === 'timer') return i.showModal(buildModal('timer'));
-
-    // save current as preset -> snapshot stored under this user
+    // save current card -> persist + push (no token needed to store a card)
     if (field === 'save') {
       const card = (await store.get(i.user.id)) ?? {};
-      await store.put(i.user.id, card); // already persisted; confirm to user
-      return i.reply({ flags: MessageFlags.Ephemeral, content: '💾 Saved as your current preset.' });
+      await store.put(i.user.id, card);
+      presence.update(i.user.id, card);
+      return i.reply({ flags: MessageFlags.Ephemeral, content: '💾 Card saved and pushed.' });
     }
 
     // reset -> wipe own card
     if (field === 'reset') {
       await store.put(i.user.id, {});
+      presence.update(i.user.id, {});
       return i.update(paint({}, who));
     }
 
@@ -147,8 +186,25 @@ client.on('interactionCreate', async (i) => {
     if (FIELD_LABELS[field]) return i.showModal(buildModal(field));
   }
 
-  // ---- modal submit -> write that field into the user's OWN card ----
+  // ---- modal submit: field edit OR token link ----
   if (i.isModalSubmit()) {
+    // token link modal
+    if (i.customId === 'rpclink') {
+      const token = i.fields.getTextInputValue('token').trim();
+      // strip a wrapping "..." and any accidental "Bearer " prefix
+      vault.put(i.user.id, token.replace(/^"|"$/g, '').replace(/^Bearer\s+/i, ''));
+      const card = (await store.get(i.user.id)) ?? {};
+      presence.start(i.user.id, vault.get(i.user.id), card);
+      return i.reply({
+        flags: MessageFlags.Ephemeral,
+        content:
+          token.includes('.')
+            ? '🔑 Account linked — presence engine attached. Re-open `/rpc` to see it live.'
+            : '🔑 Saved, but that does not look like a Discord token (expected 3 dot-separated parts). Re-link if it fails.',
+      });
+    }
+
+    // field edit modal
     const field = i.customId.split(':')[1];
     const value = i.fields.getTextInputValue('value').trim();
     const card = (await store.get(i.user.id)) ?? {};
@@ -163,6 +219,7 @@ client.on('interactionCreate', async (i) => {
     else if (field === 'timer') card.startedAt = Number(value) || Date.now();
 
     await store.put(i.user.id, card);
+    presence.update(i.user.id, card); // live-update the running session
     return i.update(paint(card, who));
   }
 });

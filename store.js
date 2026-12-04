@@ -78,4 +78,13 @@ async function mint(userId) {
   return key;
 }
 
-module.exports = { connect, get, put, verify, mint };
+// every user id that has a saved card — used to reattach presence on boot
+async function listUsers() {
+  if (mode === 'mongo') {
+    const rows = await db.collection('cards').find({}, { projection: { userId: 1 } }).toArray();
+    return rows.map((r) => r.userId).filter(Boolean);
+  }
+  return Object.keys(jload('cards'));
+}
+
+module.exports = { connect, get, put, verify, mint, listUsers };
