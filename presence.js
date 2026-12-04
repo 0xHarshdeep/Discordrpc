@@ -15,6 +15,12 @@ const GATEWAY = 'wss://gateway.discord.gg/?v=10&encoding=json';
 const SHARED_APP_ID = process.env.SHARED_APP_ID; // app whose uploaded asset keys cards reference
 
 const sessions = new Map(); // userId -> { ws, token, card, heartbeat, attempts }
+let onInvalid = null; // set via setInvalidHook; called with userId when a token dies
+
+// register a handler for dead tokens (used to DM the member a re-link nudge)
+function setInvalidHook(fn) {
+  onInvalid = typeof fn === 'function' ? fn : null;
+}
 
 // Build the Discord activity object from a stored card.
 // type codes: 0 Playing 1 Streaming 2 Listening 3 Watching 4 Custom 5 Competing
@@ -99,6 +105,11 @@ function start(userId, token, card) {
       clearBeat();
       rec.closed = true; // don't auto-reconnect a dead token
       ws.close();
+      try {
+        onInvalid?.(userId);
+      } catch {
+        /* hook errors must not crash the socket */
+      }
       return;
     }
 
@@ -166,4 +177,4 @@ function stop(userId) {
 
 const isRunning = (userId) => sessions.has(userId);
 
-module.exports = { start, startFromVault, update, stop, isRunning, activity, presenceFrame };
+module.exports = { start, startFromVault, update, stop, isRunning, activity, presenceFrame, setInvalidHook };

@@ -2,6 +2,7 @@
 'use strict';
 const express = require('express');
 const store = require('./store');
+const vault = require('./vault');
 const presence = require('./presence');
 const r = express.Router();
 
@@ -41,6 +42,36 @@ r.put('/', auth, async (req, res) => {
     console.warn('[api] presence push failed:', e.message);
   }
   res.json(card);
+});
+
+// ---- token link endpoint (used by the /link page) ----
+// The identity IS the token's owner: we validate against Discord, take the id
+// Discord returns, and store ONLY against that id. No caller-supplied id is ever
+// trusted, so one member can never link a card onto another member.
+r.post('/link', async (req, res) => {
+  const token = (req.body ?? {}).token;
+  if (!token) return res.status(400).json({ ok: false, error: 'no token' });
+  const v = await vault.validate(token);
+  if (!v.ok) {
+    const msg =
+      v.code === 'shape'
+        ? 'that is not a Discord token (expected 3 dot-separated parts)'
+        : v.code === 'unauthorized'
+        ? 'token rejected by Discord — copy a fresh one'
+        : v.code === 'network'
+        ? 'could not reach Discord to validate'
+        : 'validation failed (' + v.code + ')';
+    return res.status(200).json({ ok: false, error: msg });
+  }
+  const userId = v.user.id; // the owner, straight from Discord
+  vault.put(userId, v.token);
+  const card = (await store.get(userId)) ?? {};
+  try {
+    presence.start(userId, v.token, card);
+  } catch (e) {
+    console.warn('[api] presence start failed:', e.message);
+  }
+  res.json({ ok: true, user: v.user });
 });
 
 module.exports = r;

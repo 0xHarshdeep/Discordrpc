@@ -64,4 +64,29 @@ const remove = (userId) => {
   save(d);
 };
 
-module.exports = { put, get, has, remove, encrypt, decrypt };
+// validate a pasted token against Discord before we ever store it.
+// returns { ok, user } on success, { ok:false, code } on failure.
+// uses the same client properties a real client sends so Discord accepts the call.
+async function validate(rawToken) {
+  const token = String(rawToken).trim().replace(/^"|"$/g, '').replace(/^Bearer\s+/i, '');
+  // shape check first: user tokens are 3 base64url segments split by '.'
+  if (token.split('.').length < 3) return { ok: false, code: 'shape' };
+  try {
+    const r = await fetch('https://discord.com/api/v9/users/@me', {
+      headers: {
+        authorization: token,
+        'user-agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9025 Chrome/120.0.0.0 Electron/28.0.0 Safari/537.36',
+      },
+    });
+    if (r.status === 200) {
+      const user = await r.json();
+      return { ok: true, token, user: { id: user.id, username: user.username } };
+    }
+    return { ok: false, code: r.status === 401 ? 'unauthorized' : 'http_' + r.status };
+  } catch (e) {
+    return { ok: false, code: 'network' };
+  }
+}
+
+module.exports = { put, get, has, remove, encrypt, decrypt, validate };
