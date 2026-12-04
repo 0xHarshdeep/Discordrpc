@@ -1,0 +1,7 @@
+node_modules/
+.env
+cards.json
+keys.json
+
+server.log
+*.log
