@@ -19,6 +19,7 @@ const {
 const store = require('./store');
 const api = require('./api');
 const { paint, FIELD_LABELS } = require('./panel');
+const { PRESETS, presetByIndex } = require('./presets');
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const APP_ID = process.env.APP_ID;
@@ -34,10 +35,22 @@ app.use(express.json());
 app.use(express.static('public'));
 app.use('/api/card', api);
 
-// ---------- slash command ----------
+// ---------- slash commands ----------
 const rpcCmd = new SlashCommandBuilder()
   .setName('rpc')
   .setDescription('Open YOUR personal RPC control panel (only you can see it).');
+
+const presetNames = Object.keys(PRESETS).slice(0, 25);
+const presetCmd = new SlashCommandBuilder()
+  .setName('preset')
+  .setDescription('Load a premade game card onto your RPC.')
+  .addStringOption((o) =>
+    o
+      .setName('game')
+      .setDescription('Which game preset to load')
+      .setRequired(true)
+      .addChoices(...presetNames.map((n) => ({ name: n.slice(0, 100), value: n.slice(0, 100) })))
+  );
 
 // ---------- bot ----------
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
@@ -46,9 +59,9 @@ client.once('clientReady', async () => {
   console.log('[boot] logged in as', client.user.tag);
   const rest = new REST({ version: '10' }).setToken(TOKEN);
   await rest.put(Routes.applicationGuildCommands(APP_ID, GUILD_ID), {
-    body: [rpcCmd.toJSON()],
+    body: [rpcCmd.toJSON(), presetCmd.toJSON()],
   });
-  console.log('[rpc] slash command registered');
+  console.log('[rpc] slash commands registered');
 });
 
 client.on('interactionCreate', async (i) => {
@@ -60,10 +73,31 @@ client.on('interactionCreate', async (i) => {
     return i.reply({ flags: MessageFlags.Ephemeral, ...paint(card, who) });
   }
 
+  // ---- /preset <game> -> load a premade card onto this user ----
+  if (i.isChatInputCommand() && i.commandName === 'preset') {
+    const game = i.options.getString('game');
+    const preset = PRESETS[game];
+    if (!preset) return i.reply({ flags: MessageFlags.Ephemeral, content: 'Unknown preset.' });
+    await store.put(i.user.id, { ...preset });
+    return i.reply({
+      flags: MessageFlags.Ephemeral,
+      content: `🎮 Loaded **${game}** onto your RPC. Open \`/rpc\` to tweak it.`,
+      ...paint(preset, who),
+    });
+  }
+
   // ---- select menu: choose a field to edit ----
   if (i.isStringSelectMenu() && i.customId === 'rpc:category') {
     const field = i.values[0];
     return i.showModal(buildModal(field));
+  }
+
+  // ---- select menu: load a game preset ----
+  if (i.isStringSelectMenu() && i.customId === 'rpc:preset') {
+    const hit = presetByIndex(String(i.values[0]).replace('preset:', ''));
+    if (!hit) return i.reply({ flags: MessageFlags.Ephemeral, content: 'Unknown preset.' });
+    await store.put(i.user.id, { ...hit.card });
+    return i.update(paint(hit.card, who));
   }
 
   // ---- buttons ----

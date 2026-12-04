@@ -9,6 +9,7 @@ const {
   ButtonStyle,
   StringSelectMenuBuilder,
 } = require('discord.js');
+const { presetOptions } = require('./presets');
 
 const TYPES = ['Playing', 'Streaming', 'Listening', 'Watching', 'Custom', 'Competing'];
 
@@ -84,12 +85,19 @@ function paint(card, user) {
     );
   const row2 = new ActionRowBuilder().addComponents(menu);
 
+  // row 2b — premade game presets
+  const presetMenu = new StringSelectMenuBuilder()
+    .setCustomId('rpc:preset')
+    .setPlaceholder('🎮 Load a premade game preset...')
+    .addOptions(presetOptions());
+  const rowPreset = new ActionRowBuilder().addComponents(presetMenu);
+
   const row3 = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('rpc:save').setLabel('Save Current as Preset').setEmoji('💾').setStyle(ButtonStyle.Success),
     new ButtonBuilder().setCustomId('rpc:reset').setLabel('Reset Defaults').setEmoji('🔄').setStyle(ButtonStyle.Danger)
   );
 
-  return { embeds: [embed], components: [row1, row2, row3] };
+  return { embeds: [embed], components: [row1, row2, rowPreset, row3] };
 }
 
 const FIELD_LABELS = {
