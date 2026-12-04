@@ -11,9 +11,14 @@ const {
   Routes,
   SlashCommandBuilder,
   MessageFlags,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+  ActionRowBuilder,
 } = require('discord.js');
 const store = require('./store');
 const api = require('./api');
+const { paint, FIELD_LABELS } = require('./panel');
 
 const TOKEN = process.env.DISCORD_TOKEN;
 const APP_ID = process.env.APP_ID;
@@ -32,7 +37,7 @@ app.use('/api/card', api);
 // ---------- slash command ----------
 const rpcCmd = new SlashCommandBuilder()
   .setName('rpc')
-  .setDescription('Get your private RPC api_key (sent by DM).');
+  .setDescription('Open YOUR personal RPC control panel (only you can see it).');
 
 // ---------- bot ----------
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
@@ -47,22 +52,102 @@ client.once('clientReady', async () => {
 });
 
 client.on('interactionCreate', async (i) => {
-  if (!i.isChatInputCommand() || i.commandName !== 'rpc') return;
-  try {
-    const key = await store.mint(i.user.id); // one key per user, re-mint replaces
-    await i.user.send(
-      `Your private RPC key (keep secret):\n\`\`\`${key}\`\`\`\n` +
-        `Paste it into the web editor at your panel URL + your local client's RPC_KEY. ` +
-        `It only ever touches YOUR card.`
-    );
-    await i.reply({ flags: MessageFlags.Ephemeral, content: 'Check your DMs — key sent.' });
-  } catch (e) {
-    await i.reply({
-      flags: MessageFlags.Ephemeral,
-      content: 'Could not DM you. Enable "Allow DMs from server members".',
-    });
+  const who = { name: i.user.username, avatar: i.user.displayAvatarURL() };
+
+  // ---- /rpc -> ephemeral panel, renders ONLY this user's card ----
+  if (i.isChatInputCommand() && i.commandName === 'rpc') {
+    const card = (await store.get(i.user.id)) ?? {};
+    return i.reply({ flags: MessageFlags.Ephemeral, ...paint(card, who) });
+  }
+
+  // ---- select menu: choose a field to edit ----
+  if (i.isStringSelectMenu() && i.customId === 'rpc:category') {
+    const field = i.values[0];
+    return i.showModal(buildModal(field));
+  }
+
+  // ---- buttons ----
+  if (i.isButton()) {
+    const field = i.customId.split(':')[1];
+
+    // mint / show this user's OWN key
+    if (field === 'key') {
+      const key = await store.mint(i.user.id);
+      return i.reply({
+        flags: MessageFlags.Ephemeral,
+        content:
+          "Your private key — put it in your local client's `--key`:\n" +
+          `\`\`\`${key}\`\`\`\nOnly ever touches YOUR card.`,
+      });
+    }
+
+    // stop RPC (clear own card)
+    if (field === 'stop') {
+      await store.put(i.user.id, {});
+      return i.update(paint({}, who));
+    }
+
+    // sync / reload -> re-render current state
+    if (field === 'sync') {
+      const card = (await store.get(i.user.id)) ?? {};
+      return i.update(paint(card, who));
+    }
+
+    // timer -> open a modal to set elapsed start offset
+    if (field === 'timer') return i.showModal(buildModal('timer'));
+
+    // save current as preset -> snapshot stored under this user
+    if (field === 'save') {
+      const card = (await store.get(i.user.id)) ?? {};
+      await store.put(i.user.id, card); // already persisted; confirm to user
+      return i.reply({ flags: MessageFlags.Ephemeral, content: '💾 Saved as your current preset.' });
+    }
+
+    // reset -> wipe own card
+    if (field === 'reset') {
+      await store.put(i.user.id, {});
+      return i.update(paint({}, who));
+    }
+
+    // any other field button -> modal
+    if (FIELD_LABELS[field]) return i.showModal(buildModal(field));
+  }
+
+  // ---- modal submit -> write that field into the user's OWN card ----
+  if (i.isModalSubmit()) {
+    const field = i.customId.split(':')[1];
+    const value = i.fields.getTextInputValue('value').trim();
+    const card = (await store.get(i.user.id)) ?? {};
+
+    if (field === 'title') card.title = value;
+    else if (field === 'line1') card.state = value;
+    else if (field === 'line2') card.description = value;
+    else if (field === 'photo') card.photo = value;
+    else if (field === 'status') card.status = value;
+    else if (field === 'type') card.type = Math.max(0, Math.min(5, Number(value) || 0));
+    else if (field === 'party') card.party = value || null;
+    else if (field === 'timer') card.startedAt = Number(value) || Date.now();
+
+    await store.put(i.user.id, card);
+    return i.update(paint(card, who));
   }
 });
+
+// builds a modal for one editable field
+function buildModal(field) {
+  const labels = { ...FIELD_LABELS, timer: 'Elapsed start (ms epoch, blank = now)' };
+  const modal = new ModalBuilder()
+    .setCustomId(`rpcmodal:${field}`)
+    .setTitle(`Edit ${(labels[field] || field).slice(0, 45)}`);
+  const input = new TextInputBuilder()
+    .setCustomId('value')
+    .setLabel((labels[field] || field).slice(0, 45))
+    .setStyle(TextInputStyle.Short)
+    .setRequired(false)
+    .setMaxLength(256);
+  modal.addComponents(new ActionRowBuilder().addComponents(input));
+  return modal;
+}
 
 // ---------- boot ----------
 (async () => {

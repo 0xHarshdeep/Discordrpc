@@ -58,7 +58,6 @@ async function verify(apiKey) {
   }
   const keys = jload('keys');
   const found = Object.entries(keys).find(([k]) => k === apiKey);
-  console.log('[store] verify', apiKey.slice(0, 12) + '...', '->', found?.[1]?.userId ?? 'NOT FOUND');
   return found?.[1]?.userId ?? null;
 }
 
