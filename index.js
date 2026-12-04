@@ -10,6 +10,7 @@ const {
   REST,
   Routes,
   SlashCommandBuilder,
+  MessageFlags,
 } = require('discord.js');
 const store = require('./store');
 const api = require('./api');
@@ -54,10 +55,10 @@ client.on('interactionCreate', async (i) => {
         `Paste it into the web editor at your panel URL + your local client's RPC_KEY. ` +
         `It only ever touches YOUR card.`
     );
-    await i.reply({ ephemeral: true, content: 'Check your DMs — key sent.' });
+    await i.reply({ flags: MessageFlags.Ephemeral, content: 'Check your DMs — key sent.' });
   } catch (e) {
     await i.reply({
-      ephemeral: true,
+      flags: MessageFlags.Ephemeral,
       content: 'Could not DM you. Enable "Allow DMs from server members".',
     });
   }
